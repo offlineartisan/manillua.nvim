@@ -1,14 +1,18 @@
 local vim = vim
 local str_util = require('str_util')
+local nvim_buf_get_lines = vim.api.nvim_buf_get_lines
+local byte = string.byte
+local find = string.find
+local sub = string.sub
 
---- TODO:
---  - I would to like to perf test some things about `find` vs `match`
---      Especially for simple matches, maybe we can keep pure lua.
---      I think it might be easy enough to define a metatable for the patterns
---          And then, within the metatable, allow them to specify how they will be compared
+local SAME = '='
+local START_1 = '>1'
+local START_2 = '>2'
+local ADD_1 = 'a1'
+local SUB_1 = 's1'
 
 local l = {}
-l.same = '='
+l.same = SAME
 l.subtract = function(amount) return string.format("s%s", amount) end
 l.add      = function(amount) return string.format("a%s", amount) end
 l.start    = function(level)  return string.format(">%s", level)  end
@@ -34,14 +38,73 @@ patterns.comment_level = [[^--\W*\d:]]
 _, patterns.fold_marker_start = pcall(function() return vim.split(vim.wo.foldmarker, ",")[1] end)
 _, patterns.fold_marker_end = pcall(function() return vim.split(vim.wo.foldmarker, ",")[2] end)
 
+local fold_marker_start = patterns.fold_marker_start
+local fold_marker_end = patterns.fold_marker_end
+local fold_marker_start_plain = type(fold_marker_start) == 'string'
+  and find(fold_marker_start, '[%(%)%.%%%+%-%*%?%[%]%^%$]') == nil
+local fold_marker_end_plain = type(fold_marker_end) == 'string'
+  and find(fold_marker_end, '[%(%)%.%%%+%-%*%?%[%]%^%$]') == nil
+
+local function get_line(line_num)
+  if line_num < 1 then
+    return ''
+  end
+  return nvim_buf_get_lines(0, line_num - 1, line_num, false)[1] or ''
+end
+
+local function is_object_start(str)
+  return sub(str, 1, 6) == 'local ' and find(str, ' = {}', 7, true) ~= nil
+end
+
+local function is_object_property_pct(str)
+  local dot = find(str, '.', 2, true)
+  return dot ~= nil and find(str, ' = function(', dot + 1, true) ~= nil
+end
+
+local function is_object_property_fn(str)
+  if sub(str, 1, 9) ~= 'function ' then
+    return false
+  end
+  local dot = find(str, '.', 10, true)
+  return dot ~= nil and find(str, '(', dot + 1, true) ~= nil
+end
+
+local function is_object_property_start(str)
+  local b0 = byte(str, 1)
+  if b0 == 37 then
+    return is_object_property_pct(str)
+  elseif b0 == 102 then
+    return is_object_property_fn(str)
+  end
+  return false
+end
+
+local local_prefixes = { 'l', 'lo', 'loc', 'loca', 'local', 'local ' }
+local function is_function_start_pct(str)
+  local i = 2
+  while byte(str, i) == 115 do
+    i = i + 1
+  end
+  if sub(str, i, i + 7) == 'function' then
+    return true
+  end
+  for _, prefix in ipairs(local_prefixes) do
+    local p_len = #prefix
+    if sub(str, i, i + p_len - 1) == prefix and sub(str, i + p_len, i + p_len + 7) == 'function' then
+      return true
+    end
+  end
+  return false
+end
+
 --- Match `str` to `patterns`
 -- @param str string - The string to match
 -- @param patterns table|string - A single or list of patterns to match upon
-local function matches(str, patterns)
-  if type(patterns) == 'string' then
-    return vim.fn.match(str, patterns) ~= -1
+local function matches(str, pat)
+  if type(pat) == 'string' then
+    return vim.fn.match(str, pat) ~= -1
   else
-    for _, v in ipairs(patterns) do
+    for _, v in ipairs(pat) do
       if vim.fn.match(str, v) > -1 then
         return true
       end
@@ -56,73 +119,77 @@ local manillua = {}
 --- Fold Expression Function
 -- Handles all of the folding logic.
 --
--- TODO: Would like to move to using some lua library for this, rather than vim regexp
 -- TODO: Make it possible to turn off / on docstring folding into next funcion, not folded, etc.
 function manillua.foldexpr(line_num)
   if line_num == nil then
-    line_num = vim.fn.nvim_get_vvar('lnum')
+    line_num = vim.v.lnum
   end
 
   if line_num == 1 then
-    return l.start(1)
+    return START_1
   end
 
-  local line = vim.fn.getline(line_num)
-  local next_line = vim.fn.getline(line_num + 1)
+  local line = get_line(line_num)
 
   if line == '' then
     -- TODO: Better 'import' catching and maybe make it level 2
-    return l.same
+    return SAME
   end
 
-  if matches(line, patterns.comment_level) then
-    local start, finish = string.find(line, '[0-9]+')
+  local b0 = byte(line, 1)
 
-    return l.start(string.sub(line, start, finish))
+  if b0 == 45 and byte(line, 2) == 45 and find(line, '^%-%-[^%w_]*%d:') then
+    local start, finish = find(line, '[0-9]+')
+
+    return '>' .. sub(line, start, finish)
   end
 
-  if matches(line, patterns.end_only) then
-    if next_line == '' then
-      return l.same
+  if b0 == 101 and line == 'end' then
+    if get_line(line_num + 1) == '' then
+      return SAME
     end
 
-    return l.subtract(1)
+    return SUB_1
   end
 
-  if string.find(line, patterns.fold_marker_start) then
-    return l.add(1)
+  if fold_marker_start and find(line, fold_marker_start, 1, fold_marker_start_plain) then
+    return ADD_1
   end
 
-  if string.find(line, patterns.fold_marker_end) then
-    return l.subtract(1)
+  if fold_marker_end and find(line, fold_marker_end, 1, fold_marker_end_plain) then
+    return SUB_1
   end
 
-  if matches(line, patterns.function_start) then
-    return l.start(1)
-  end
-
-  if matches(line, patterns.object_start) then
-    return l.start(1)
-  end
-
-  if matches(line, patterns.object_property_start) then
-    return l.start(2)
-  end
-
-  if matches(line, patterns.docstring_start) then
-    return l.start(2)
-  end
-
-  if matches(line, patterns.comment_start) then
-    if matches(next_line, patterns.object_property_start) then
-      return l.subtract(1)
-    else
-      return l.same
+  if b0 == 37 then
+    if is_function_start_pct(line) then
+      return START_1
     end
-  end
-
-  if matches(line, patterns.module_return) then
-    return l.start(1)
+    if is_object_property_pct(line) then
+      return START_2
+    end
+  elseif b0 == 108 then
+    if is_object_start(line) then
+      return START_1
+    end
+  elseif b0 == 102 then
+    if is_object_property_fn(line) then
+      return START_2
+    end
+  elseif b0 == 45 then
+    if sub(line, 1, 3) == '---' then
+      return START_2
+    end
+    if sub(line, 1, 6) == '--[^-]' then
+      if is_object_property_start(get_line(line_num + 1)) then
+        return SUB_1
+      else
+        return SAME
+      end
+    end
+  elseif b0 == 114 then
+    if sub(line, 1, 6) == 'return' then
+      return START_1
+    end
   end
 
   -- TODO: "spec" files
@@ -148,31 +215,31 @@ function manillua.foldexpr(line_num)
   endif
   ]]
 
-  return l.same
+  return SAME
 end
 
 --- Fold text
 -- blah
 function manillua.foldtext(line_start, line_end, fold_level)
   if line_start == nil then
-    line_start = vim.fn.nvim_get_vvar('foldstart')
+    line_start = vim.v.foldstart
   end
 
   if line_end == nil then
-    line_end = vim.fn.nvim_get_vvar('foldend')
+    line_end = vim.v.foldend
   end
 
   if fold_level == nil then
-    fold_level = vim.fn.nvim_get_vvar('foldlevel')
+    fold_level = vim.v.foldlevel
   end
 
-  local start_line = vim.fn.getline(line_start)
+  local start_line = get_line(line_start)
 
-  if fold_level == 1 and matches(start_line, patterns.object_start) then
+  if fold_level == 1 and is_object_start(start_line) then
     return string.format('Object: %s', vim.split(start_line, ' ')[2])
   end
 
-  if fold_level >= 1 and matches(start_line, patterns.object_property_start) then
+  if fold_level >= 1 and is_object_property_start(start_line) then
     local object_props = manillua._get_object_property_attributes(start_line)
 
     -- TODO: Add back in the args, but I don't really like them usually.
@@ -187,7 +254,7 @@ function manillua.foldtext(line_start, line_end, fold_level)
     )
   end
 
-  return vim.fn.getline(line_start)
+  return start_line
 end
 
 function manillua._get_object_property_attributes(text)
