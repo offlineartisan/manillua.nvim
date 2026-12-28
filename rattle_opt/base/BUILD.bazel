@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "manillua_base",
+    deps = ["@rattle//library/std"],
+    visibility = ["//:__subpackages__"],
+)
+
+rattle_test(
+    name = "manillua_base_test",
+    size = "small",
+    crate = ":manillua_base",
+)

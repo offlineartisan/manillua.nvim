@@ -1,0 +1,81 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, cond, eqb, false, length, leb, ltb, true, ℕ, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌≡◌
+from native.List use get_elem?
+
+abbrev pub byte_is : List ℕ → ℕ → ℕ → Bool
+byte_is xs i b = elim (get_elem? xs i) [ None ↦ false | Some v ↦ eqb v b ]
+
+-- Exact "^end$"
+abbrev pub is_end_only_spec : List ℕ → Bool
+is_end_only_spec xs =
+  eqb (length xs) 3 && byte_is xs 0 101 && byte_is xs 1 110 && byte_is xs 2 100
+
+-- Exact "^---"
+abbrev pub is_docstring_spec : List ℕ → Bool
+is_docstring_spec xs =
+  leb 3 (length xs) && byte_is xs 0 45 && byte_is xs 1 45 && byte_is xs 2 45
+
+-- Exact "^--[^-]" (literal Vim regex "^--\\[^-]")
+abbrev pub is_comment_spec : List ℕ → Bool
+is_comment_spec xs =
+  leb 6 (length xs)
+  && byte_is xs 0 45 && byte_is xs 1 45 && byte_is xs 2 91
+  && byte_is xs 3 94 && byte_is xs 4 45 && byte_is xs 5 93
+
+-- Exact "^return"
+abbrev pub is_return_spec : List ℕ → Bool
+is_return_spec xs =
+  leb 6 (length xs)
+  && byte_is xs 0 114 && byte_is xs 1 101 && byte_is xs 2 116
+  && byte_is xs 3 117 && byte_is xs 4 114 && byte_is xs 5 110
+
+-- Exact "^local " prefix check (prerequisite for "^local .* = {}")
+abbrev pub has_local_prefix_spec : List ℕ → Bool
+has_local_prefix_spec xs =
+  leb 6 (length xs)
+  && byte_is xs 0 108 && byte_is xs 1 111 && byte_is xs 2 99
+  && byte_is xs 3 97 && byte_is xs 4 108 && byte_is xs 5 32
+
+-- Exact "^function " prefix check (prerequisite for "^function .*\\..*(")
+abbrev pub has_function_prefix_spec : List ℕ → Bool
+has_function_prefix_spec xs =
+  leb 9 (length xs)
+  && byte_is xs 0 102 && byte_is xs 1 117 && byte_is xs 2 110
+  && byte_is xs 3 99 && byte_is xs 4 116 && byte_is xs 5 105
+  && byte_is xs 6 111 && byte_is xs 7 110 && byte_is xs 8 32
+
+-- Exact "^--" prefix check (prerequisite for comment_level / docstring / comment_start)
+abbrev pub has_dash2_prefix_spec : List ℕ → Bool
+has_dash2_prefix_spec xs =
+  leb 2 (length xs) && byte_is xs 0 45 && byte_is xs 1 45
+
+-- Exact "^%" prefix check (prerequisite for function_start / object_property_start[1])
+abbrev pub has_pct_prefix_spec : List ℕ → Bool
+has_pct_prefix_spec xs =
+  leb 1 (length xs) && byte_is xs 0 37
+
+-- Priority dispatch class (when foldmarker checks are false):
+-- 0 = empty/no-prefix-match (=)
+-- 1 = end_only (check next_line)
+-- 2 = dash2 candidate (check comment_level / docstring / comment_start)
+-- 3 = pct candidate (check function_start / obj_prop_1)
+-- 4 = local prefix (check object_start)
+-- 5 = function prefix (check obj_prop_2)
+-- 6 = module_return (>1)
+abbrev pub classify_line_class_spec : List ℕ → ℕ
+classify_line_class_spec xs =
+  cond (eqb (length xs) 0) 0
+    (cond (is_end_only_spec xs) 1
+      (cond (has_dash2_prefix_spec xs) 2
+        (cond (has_pct_prefix_spec xs) 3
+          (cond (has_local_prefix_spec xs) 4
+            (cond (has_function_prefix_spec xs) 5
+              (cond (is_return_spec xs) 6 0))))))
+
+-- Exact sub-classification for dash2 lines (after comment_level is checked):
+-- 0 = none, 1 = docstring (>2), 2 = comment_start
+abbrev pub classify_dash2_spec : List ℕ → ℕ
+classify_dash2_spec xs =
+  cond (is_docstring_spec xs) 1
+    (cond (is_comment_spec xs) 2 0)

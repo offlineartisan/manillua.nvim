@@ -1,0 +1,94 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! First-byte dispatched fold line classifier for manillua.nvim,
+//! proved functionally equivalent to `manillua_base`.
+
+ghost {
+    from Rattle.manillua_base.specs use classify_dash2_spec, classify_line_class_spec
+};
+
+pub fn classify_line_class_opt(line: &[u8]) -> u32
+    ensures { result ≡ classify_line_class_spec line.now }
+{
+    let n = line.len();
+    if n == 0 {
+        return 0;
+    }
+    let b0 = line[0];
+    if b0 == 101 {
+        if n == 3 && line[1] == 110 && line[2] == 100 {
+            return 1;
+        }
+        return 0;
+    }
+    if b0 == 45 {
+        if n >= 2 && line[1] == 45 {
+            return 2;
+        }
+        return 0;
+    }
+    if b0 == 37 {
+        return 3;
+    }
+    if b0 == 108 {
+        if n >= 6 && line[1] == 111 && line[2] == 99 && line[3] == 97 && line[4] == 108 && line[5] == 32 {
+            return 4;
+        }
+        return 0;
+    }
+    if b0 == 102 {
+        if n >= 9
+            && line[1] == 117
+            && line[2] == 110
+            && line[3] == 99
+            && line[4] == 116
+            && line[5] == 105
+            && line[6] == 111
+            && line[7] == 110
+            && line[8] == 32
+        {
+            return 5;
+        }
+        return 0;
+    }
+    if b0 == 114 {
+        if n >= 6 && line[1] == 101 && line[2] == 116 && line[3] == 117 && line[4] == 114 && line[5] == 110 {
+            return 6;
+        }
+        return 0;
+    }
+    0
+}
+
+pub fn classify_dash2_opt(line: &[u8]) -> u32
+    ensures { result ≡ classify_dash2_spec line.now }
+{
+    let n = line.len();
+    if n < 3 || line[0] != 45 || line[1] != 45 {
+        return 0;
+    }
+    let b2 = line[2];
+    if b2 == 45 {
+        return 1;
+    }
+    if b2 == 91 && n >= 6 && line[3] == 94 && line[4] == 45 && line[5] == 93 {
+        return 2;
+    }
+    0
+}
+
+#[test]
+fn test_manillua_opt_matches_base() {
+    assert!(classify_line_class_opt(b"") == manillua_base::classify_line_class_base(b""));
+    assert!(classify_line_class_opt(b"end") == manillua_base::classify_line_class_base(b"end"));
+    assert!(classify_line_class_opt(b"--- doc") == manillua_base::classify_line_class_base(b"--- doc"));
+    assert!(classify_line_class_opt(b"%function foo()") == manillua_base::classify_line_class_base(b"%function foo()"));
+    assert!(classify_line_class_opt(b"local M = {}") == manillua_base::classify_line_class_base(b"local M = {}"));
+    assert!(classify_line_class_opt(b"function M.foo()") == manillua_base::classify_line_class_base(b"function M.foo()"));
+    assert!(classify_line_class_opt(b"return M") == manillua_base::classify_line_class_base(b"return M"));
+    assert!(classify_line_class_opt(b"  indented") == manillua_base::classify_line_class_base(b"  indented"));
+    assert!(classify_dash2_opt(b"--- doc") == manillua_base::classify_dash2_base(b"--- doc"));
+    assert!(classify_dash2_opt(b"--[^-] x") == manillua_base::classify_dash2_base(b"--[^-] x"));
+    assert!(classify_dash2_opt(b"-- normal") == manillua_base::classify_dash2_base(b"-- normal"));
+}

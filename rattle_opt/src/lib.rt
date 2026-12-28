@@ -1,0 +1,36 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for verified `manillua_base` and `manillua_opt` fold-line classifiers.
+
+ghost {
+    from Rattle.manillua_base.specs use classify_dash2_spec, classify_line_class_spec
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn manillua_rattle_classify_base(line: &[u8]) -> u32
+    ensures { result ≡ classify_line_class_spec line.now }
+{
+    manillua_base::classify_line_class_base(line)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn manillua_rattle_classify_opt(line: &[u8]) -> u32
+    ensures { result ≡ classify_line_class_spec line.now }
+{
+    manillua_opt::classify_line_class_opt(line)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn manillua_rattle_dash2_base(line: &[u8]) -> u32
+    ensures { result ≡ classify_dash2_spec line.now }
+{
+    manillua_base::classify_dash2_base(line)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn manillua_rattle_dash2_opt(line: &[u8]) -> u32
+    ensures { result ≡ classify_dash2_spec line.now }
+{
+    manillua_opt::classify_dash2_opt(line)
+}
